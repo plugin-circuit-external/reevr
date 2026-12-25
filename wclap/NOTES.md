@@ -48,6 +48,7 @@ Not tested: the page in a native host, long sessions, listening to the CV output
   points of a pattern the editor replaces.
 - State: a child `Embedded` holds the loaded file, changed paint patterns and the editor's size, which the original keeps in files.
   The rest is the original's format, and it reads our states.
+- Samples of an impulse response that are no numbers (NaN) are silent.
 - `REEVR_HEADLESS` leaves out the editor and the file dialogs, for `module.wasm`.
 
 Patterns and the settings in the menus aren't parameters. `sync.h` describes how they travel between editor and module.

@@ -176,6 +176,13 @@ void Impulse::load(String filepath, std::shared_ptr<const Embedded> file)
             }
         }
 
+        // a file with floats can have NaN, which would stay in the sound
+        for (auto* buffer : { &buf, &buf2 })
+            for (int ch = 0; ch < buffer->getNumChannels(); ++ch)
+                for (int i = 0; i < nsamps; ++i)
+                    if (!std::isfinite(buffer->getSample(ch, i)))
+                        buffer->setSample(ch, i, 0.0f);
+
         // trim IR tail silence
         int tailStart = 0;
         for (int i = 0; i < nchans; ++i) {
