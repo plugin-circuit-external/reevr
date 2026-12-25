@@ -64,8 +64,16 @@ struct Page final : wclap_juce::PageExtension
 
             case Frame::queuePattern:
             {
-                queueSerial = in.readInt();
-                const auto pattern = in.readInt();
+                const auto serial = in.readInt(), pattern = in.readInt();
+                const auto blocks = numBlocks.load (std::memory_order_relaxed);
+                if (serial == queueSerial) // a while later, without an answer
+                {
+                    if (blocks == requestBlocks)
+                        changePattern (p);
+                    break;
+                }
+                queueSerial = serial;
+                requestBlocks = blocks;
                 if (pattern >= 1 && pattern <= 12 && pattern != (p.queuedPattern != 0 ? p.queuedPattern : p.pattern->index + 1))
                 {
                     p.queuePattern (pattern);
@@ -219,10 +227,16 @@ struct Page final : wclap_juce::PageExtension
         }
         else if (now - lastBlockTime > 300)
         {
-            const juce::ScopedLock lock (p.getCallbackLock()); // process() plays silence rather than wait for it
-            if (p.queuedPattern != 0)
-                p.applyQueuedPattern();
+            changePattern (p);
         }
+    }
+
+    /** Only while the audio stands still: a block that comes meanwhile would be silent. */
+    static void changePattern (REEVRAudioProcessor& p)
+    {
+        const juce::ScopedLock lock (p.getCallbackLock());
+        if (p.queuedPattern != 0)
+            p.applyQueuedPattern();
     }
 
     void sendDisplay (REEVRAudioProcessor& p, const Sender& send)
@@ -237,6 +251,7 @@ struct Page final : wclap_juce::PageExtension
         d.queuedPattern = p.queuedPattern;
         d.pattern = p.pattern->index;
         d.queueSerial = queueSerial;
+        d.blocks = d.queuedPattern != 0 ? (juce::int32) numBlocks.load (std::memory_order_relaxed) : 0;
         d.latency = p.getLatencySamples();
         d.monpos = p.monpos;
         d.drawSeek = p.drawSeek;
@@ -283,7 +298,7 @@ struct Page final : wclap_juce::PageExtension
     int incomingNumber = 0, pageSerial = 0, queueSerial = 0;
     bool sendAll = false;
     mutable std::atomic<unsigned> numBlocks { 0 };
-    unsigned lastBlocks = 0;
+    unsigned lastBlocks = 0, requestBlocks = 0;
     juce::uint32 lastBlockTime = 0;
 };
 } // namespace

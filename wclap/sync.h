@@ -23,7 +23,7 @@ enum Frame : juce::uint8
     settings,     // page to module: what the state has beside parameters and patterns
     view,         // both ways: what the original keeps while its editor is closed, but not in the state
     sequencer,    // page to module: the sequencer's cells, and what the pattern was before it opened
-    queuePattern, // page to module: serial, pattern 1..12
+    queuePattern, // page to module: serial, pattern 1..12; again with the same serial if there is no answer
     impulse,      // page to module: a piece of the file: number of the load, total size, position, pair, path, data
     display       // module to page
 };
@@ -177,7 +177,8 @@ struct Display
     juce::int32 pattern, queuedPattern, queueSerial, latency;
     float monpos;
     juce::int32 arrays, waveWidth, monitorWidth;
-    juce::uint8 drawSeek, playing, unused[6];
+    juce::int32 blocks; // while a pattern is queued, the audio blocks so far: the page sees that the audio runs
+    juce::uint8 drawSeek, playing, unused[2];
 };
 
 constexpr int fftSamples = 1 << globals::EQ_FFT_ORDER; // the editor shows the last 4096

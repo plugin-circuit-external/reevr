@@ -19,6 +19,9 @@ default sound therefore differs from the original's, and so do the presets, whic
 - presets, importing and exporting patterns, the menus, scaling, resizing, the EQ and band displays
 - the sidechain as audio trigger and for monitoring, MIDI output of the pattern as a controller and of trigger hits as notes
 - following the host's tempo, stopped and playing; without a transport from the host the original's default tempo
+- "Pat. Sync": with "4 Beats" at 60 bpm, patterns chosen by MIDI note and by click change on the beat, in the editor and in the
+  module at the same time, with sync and MIDI trigger; by MIDI note also with the editor closed. While the host has stopped the
+  audio they change after 0.3 s
 - saving and loading the state, closing and reopening the editor
 
 The sound was compared with the original's in native builds, both with the new default impulse response: all presets, also with

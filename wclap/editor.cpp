@@ -282,19 +282,28 @@ void sendEdits()
 {
     auto& p = *app->processor;
 
+    const auto sendQueue = [&p]
+    {
+        juce::MemoryOutputStream out;
+        out.writeInt (app->queueSerial);
+        out.writeInt (p.queuedPattern);
+        send (Frame::queuePattern, out);
+    };
     if (p.queuedPattern != 0 && p.queuedPattern != app->sentQueue)
     {
         app->sentQueue = p.queuedPattern;
-        juce::MemoryOutputStream out;
-        out.writeInt (++app->queueSerial);
-        out.writeInt (p.queuedPattern);
-        send (Frame::queuePattern, out);
+        ++app->queueSerial;
         app->queueTime = juce::Time::getMillisecondCounter();
+        sendQueue();
     }
-    // A host that has stopped the audio may not let the module answer: it changes the pattern when it runs again
-    if (const auto now = juce::Time::getMillisecondCounter();
-        p.queuedPattern != 0 && now - app->queueTime > 300 && now - app->lastDisplay > 300)
+    // While the audio runs, display frames keep coming until the module has changed the pattern. Where the host has stopped it,
+    // the module may not even be able to answer
+    if (const auto time = juce::Time::getMillisecondCounter();
+        p.queuedPattern != 0 && time - app->queueTime > 300 && time - app->lastDisplay > 300)
+    {
+        sendQueue();
         showPattern (p.queuedPattern);
+    }
 
     if (auto settings = getSettings (p); settings != app->settings)
         send (Frame::settings, app->settings = std::move (settings));

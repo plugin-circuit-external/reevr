@@ -2076,7 +2076,10 @@ void REEVRAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty("linkSeqToGrid", linkSeqToGrid, nullptr);
     state.setProperty("currpattern", pattern->index + 1, nullptr);
     state.setProperty("currsendpattern", sendpattern->index - 12 + 1, nullptr);
-    state.setProperty("irfile", irFile, nullptr);
+    {
+        const ScopedLock lock(irFileLock); // a load that has just finished may write it
+        state.setProperty("irfile", irFile, nullptr);
+    }
     state.setProperty("midiTriggerChn", midiTriggerChn, nullptr);
 
     for (int i = 0; i < 12; ++i) {
