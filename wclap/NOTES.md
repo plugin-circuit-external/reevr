@@ -56,5 +56,6 @@ Patterns and the settings in the menus aren't parameters. `sync.h` describes how
 ## Licences in the source tree
 
 - FFTConvolver and the convolver from KlangFalter are GPL-3.0-or-later, AudioFFT is MIT, both by HiFi-LoFi.
-- The filters are ported from Theo Niessink's, the band splitter from a JSFX by LOSER and lewloiwc, the curves from SimpleSide,
-  as the sources say.
+- `RBJ` is a port of a part of `Effects/Tale/rbj_filter.jsfx-inc` in [TaleTN/JSFX](https://github.com/TaleTN/JSFX), Copyright (C)
+  2012-2022 Theo Niessink (WTFPL 2).
+- The band splitter is ported from a JSFX by LOSER and lewloiwc, the curves from SimpleSide, as the sources say.

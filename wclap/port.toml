@@ -35,3 +35,12 @@ url = "https://design.ubuntu.com/font"
 copyright = ["Copyright 2011 Canonical Ltd."]
 paths = ["resources/Ubuntu-Medium.ttf"]
 notice = ["kit:licenses/fonts/Ubuntu-font-1.0.txt"]
+
+[[component]]
+name = "rbj_filter"
+license = "WTFPL"
+url = "https://github.com/TaleTN/JSFX"
+copyright = ["Copyright (C) 2012-2022 Theo Niessink"]
+note = "the RBJ filters are ported from its Effects/Tale/rbj_filter.jsfx-inc"
+paths = ["src/dsp/RBJ.cpp", "src/dsp/RBJ.h"]
+notice = ["wclap/licenses/rbj_filter.txt"]
