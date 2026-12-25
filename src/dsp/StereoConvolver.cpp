@@ -21,6 +21,8 @@ void StereoConvolver::prepare(int samplesPerBlock)
 
 void StereoConvolver::loadImpulse(Impulse& imp)
 {
+	for (auto* c : { convolverLL.get(), convolverRR.get(), convolverLR.get(), convolverRL.get() })
+		c->waitUntilIdle(); // their threads read the buffers that init replaces
 	convolverLL->init(headBlockSize, tailBlockSize, imp.bufferLL.data(), imp.bufferLL.size());
 	convolverRR->init(headBlockSize, tailBlockSize, imp.bufferRR.data(), imp.bufferRR.size());
 	isQuad = imp.isQuad;
@@ -39,6 +41,10 @@ void StereoConvolver::process(const float* dataL, const float* dataR, size_t nsa
 		convolverLR->process(dataL, bufferLR.data(), nsamples);
 		convolverRL->process(dataR, bufferRL.data(), nsamples);
 	}
+
+	// without threads the tails are computed here, one per block: they are needed a whole tail block later
+	for (auto* c : { convolverLL.get(), convolverRR.get(), convolverLR.get(), convolverRL.get() })
+		if (c->runPendingProcessing()) break;
 }
 
 void StereoConvolver::reset()

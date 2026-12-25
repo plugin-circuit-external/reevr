@@ -1,7 +1,9 @@
  // Copyright 2025 tilr
 
 #include "PluginProcessor.h"
+#if !REEVR_HEADLESS // a build whose editor is another program
 #include "PluginEditor.h"
+#endif
 #include <ctime>
 
 AudioProcessorValueTreeState::ParameterLayout REEVRAudioProcessor::createParameterLayout()
@@ -253,10 +255,67 @@ std::vector<SVF::EQBand> REEVRAudioProcessor::getEqualizer(SVF::EQType type) con
     return bands;
 }
 
-void REEVRAudioProcessor::loadImpulse(String path)
+void REEVRAudioProcessor::loadImpulse(String path, std::shared_ptr<const Impulse::Embedded> file)
 {
-    irFile = path;
+    {
+        const ScopedLock lock(irFileLock);
+        irFile = path;
+        irEmbedded = file;
+    }
     irDirty = true;
+}
+
+void REEVRAudioProcessor::loadImpulseFile()
+{
+    String file;
+    std::shared_ptr<const Impulse::Embedded> data;
+    {
+        const ScopedLock lock(irFileLock);
+        file = irFile;
+        data = irEmbedded;
+    }
+
+    if (impulse->path != file.toStdString() || impulse->embedded != data) {
+        impulse->load(file, data);
+        const ScopedLock lock(irFileLock);
+        if (irFile == file && irEmbedded == data) { // not another one meanwhile
+            irFile = String(impulse->path);
+            irEmbedded = impulse->embedded;
+        }
+    }
+    else {
+        impulse->recalcImpulse();
+    }
+    sendChangeMessage();
+}
+
+void REEVRAudioProcessor::loadPendingImpulse()
+{
+    if (!loadPending.exchange(false)) return;
+    loadImpulseFile();
+    loadConvolver->loadImpulse(*impulse);
+    loadState.store(kReady);
+}
+
+void REEVRAudioProcessor::updateWithoutAudio(bool loadIR)
+{
+    if (paramChanged) {
+        onSlider();
+        paramChanged = reverbDirty || sendDirty; // again if the pattern was busy
+    }
+    if (reverbDirtyCooldown > 0)
+        reverbDirtyCooldown--;
+    if (sendDirtyCooldown > 0)
+        sendDirtyCooldown--;
+    if (irDirty && loadIR) {
+        irDirty = false;
+        loadImpulseFile();
+    }
+}
+
+Pattern* REEVRAudioProcessor::getPattern(int index)
+{
+    return index < 12 ? patterns[index] : index < 24 ? sendpatterns[index - 12] : paintPatterns[index - PAINT_PATS_IDX];
 }
 
 void REEVRAudioProcessor::loadSettings ()
@@ -609,6 +668,12 @@ void REEVRAudioProcessor::changeProgramName (int index, const juce::String& newN
 //==============================================================================
 void REEVRAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    // the thread that loads impulses may still be busy, and what it loads is for the old block size
+    threadPool.removeAllJobs(false, 60000);
+    loadPending.store(false);
+    if (loadState.exchange(kIdle) != kIdle)
+        irDirty = true;
+
     srate = sampleRate;
     warmer.setSize(2, (int)std::ceil(sampleRate) / 4); // 0.25 seconds of warmup samples
     warmwritepos = 0;
@@ -635,10 +700,11 @@ void REEVRAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         impulse->gain = exp(params.getRawParameterValue("irgain")->load() * DB2LOG);
         impulse->paramEQ = getEqualizer(SVF::ParamEQ);
         impulse->decayEQ = getEqualizer(SVF::DecayEQ);
-        impulse->load(irFile);
+        impulse->load(irFile, irEmbedded);
     }
     else {
-        impulse->load(irFile); // reload IR file
+        updateImpulse();
+        impulse->load(irFile, irEmbedded); // reload IR file
     }
 
     convolver->loadImpulse(*impulse);
@@ -771,8 +837,9 @@ void REEVRAudioProcessor::onSlider()
     audioLowcutL.hp((float)srate, lowcut, 0.707f);
     audioLowcutR.hp((float)srate, lowcut, 0.707f);
 
-    if (reverbDirty) {
-        float avg = (float)pattern->getavgY();
+    double average = 0.0;
+    if (reverbDirty && pattern->tryGetavgY(average)) {
+        float avg = (float)average;
         float rev = params.getParameter("reverb")->getValue();
         if (avg != rev) {
             params.getParameter("reverb")->setValueNotifyingHost(avg);
@@ -782,8 +849,8 @@ void REEVRAudioProcessor::onSlider()
         reverbDirtyCooldown = 5; // ignore reverb updates for 5 blocks
     }
 
-    if (sendDirty) {
-        float avg = (float)sendpattern->getavgY();
+    if (sendDirty && sendpattern->tryGetavgY(average)) {
+        float avg = (float)average;
         float snd = params.getParameter("send")->getValue();
         if (avg != snd) {
             params.getParameter("send")->setValueNotifyingHost(avg);
@@ -798,7 +865,7 @@ void REEVRAudioProcessor::onSlider()
 
     // Ignores DAW updates for reverb which was changed internally
     // DAW param updates are not reliable, on standalone works fine
-    if (reverbDirtyCooldown > 0) {
+    if (reverbDirty || reverbDirtyCooldown > 0) {
         lreverb = reverb;
     }
     else if (reverb != lreverb) {
@@ -806,7 +873,7 @@ void REEVRAudioProcessor::onSlider()
         lreverb = reverb;
     }
 
-    if (sendDirtyCooldown > 0) {
+    if (sendDirty || sendDirtyCooldown > 0) {
         lsend = send;
     }
     else if (send != lsend) {
@@ -902,6 +969,10 @@ void REEVRAudioProcessor::updateImpulse()
         || !compareEQs(decayEQ, impulse->decayEQ)
         || !compareEQs(paramEQ, impulse->paramEQ)
     ) {
+        if (loadState.load() == kLoading) { // another thread is reading these
+            irParamsChanged = true;
+            return;
+        }
         impulse->attack = irattack;
         impulse->decay = irdecay;
         impulse->trimLeft = irtrimleft;
@@ -1101,6 +1172,30 @@ void REEVRAudioProcessor::queuePattern(int patidx)
     }
 }
 
+void REEVRAudioProcessor::applyQueuedPattern()
+{
+    if (sequencer->isOpen) {
+        sequencer->close(); // sync call (required)
+        setUIMode(UIMode::Normal); // async call
+    }
+    pattern->shouldClearTails = false;
+    pattern = patterns[queuedPattern - 1];
+    sendpattern = sendpatterns[queuedPattern - 1];
+    viewPattern = sendEditMode ? sendpattern : pattern;
+    viewSubPattern = sendEditMode ? pattern : sendpattern;
+    auto tension = (double)params.getRawParameterValue("tension")->load();
+    auto tensionatk = (double)params.getRawParameterValue("tensionatk")->load();
+    auto tensionrel = (double)params.getRawParameterValue("tensionrel")->load();
+    pattern->setTension(tension, tensionatk, tensionrel, dualTension);
+    pattern->buildSegments();
+    sendpattern->setTension(tension, tensionatk, tensionrel, dualTension);
+    sendpattern->buildSegments();
+    updateReverbFromPattern();
+    updateSendFromPattern();
+    MessageManager::callAsync([this]() { sendChangeMessage();});
+    queuedPattern = 0;
+}
+
 bool REEVRAudioProcessor::supportsDoublePrecisionProcessing() const
 {
     return false;
@@ -1243,7 +1338,7 @@ void REEVRAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
 
     if (paramChanged) {
         onSlider();
-        paramChanged = false;
+        paramChanged = reverbDirty || sendDirty; // again if the pattern was busy
     }
 
     if (reverbDirtyCooldown > 0)
@@ -1458,26 +1553,7 @@ void REEVRAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         // process queued pattern
         if (queuedPattern) {
             if (!playing || queuedPatternCountdown == 0) {
-                if (sequencer->isOpen) {
-                    sequencer->close(); // sync call (required)
-                    setUIMode(UIMode::Normal); // async call
-                }
-                pattern->shouldClearTails = false;
-                pattern = patterns[queuedPattern - 1];
-                sendpattern = sendpatterns[queuedPattern - 1];
-                viewPattern = sendEditMode ? sendpattern : pattern;
-                viewSubPattern = sendEditMode ? pattern : sendpattern;
-                auto tension = (double)params.getRawParameterValue("tension")->load();
-                auto tensionatk = (double)params.getRawParameterValue("tensionatk")->load();
-                auto tensionrel = (double)params.getRawParameterValue("tensionrel")->load();
-                pattern->setTension(tension, tensionatk, tensionrel, dualTension);
-                pattern->buildSegments();
-                sendpattern->setTension(tension, tensionatk, tensionrel, dualTension);
-                sendpattern->buildSegments();
-                updateReverbFromPattern();
-                updateSendFromPattern();
-                MessageManager::callAsync([this]() { sendChangeMessage();});
-                queuedPattern = 0;
+                applyQueuedPattern();
                 if (queuedMidiTrigger) {
                     queuedMidiTrigger = false;
                     startMidiTrigger();
@@ -1707,23 +1783,19 @@ void REEVRAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
 
     // IR load state machine
     // if loadstate is idle and there is an update reload the IR into the load convolver
+    if (irParamsChanged && loadState.load() != kLoading) {
+        irParamsChanged = false;
+        updateImpulse();
+    }
+
     if (irDirty && loadState.load() == kIdle && loadCooldown <= 0 && !isLoadingPluginState) {
         loadCooldown = (int)(CONV_LOAD_COOLDOWN / 1000.0 * srate);
         irDirty = false;
         loadState.store(kLoading);
 
-        threadPool.addJob([this, numSamples]() {
-            if (impulse->path != irFile.toStdString()) {
-                impulse->load(irFile);
-                irFile = String(impulse->path);
-            }
-            else {
-                impulse->recalcImpulse();
-            }
-            sendChangeMessage();
-            loadConvolver->loadImpulse(*impulse);
-            loadState.store(kReady);
-        });
+        loadPending.store(true);
+        if (convolver->hasThreads()) // else the main thread calls it
+            threadPool.addJob([this]() { loadPendingImpulse(); });
     }
 
     // if new IR is loaded, warmup load convolver and begin crossfade with current convolver
@@ -1960,12 +2032,20 @@ void REEVRAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
 //==============================================================================
 bool REEVRAudioProcessor::hasEditor() const
 {
+#if REEVR_HEADLESS
+    return false;
+#else
     return true; // (change this to false if you choose to not supply an editor)
+#endif
 }
 
 juce::AudioProcessorEditor* REEVRAudioProcessor::createEditor()
 {
+#if REEVR_HEADLESS
+    return nullptr;
+#else
     return new REEVRAudioProcessorEditor (*this);
+#endif
 }
 
 //==============================================================================
@@ -2041,6 +2121,9 @@ void REEVRAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
             << cell.skew << '\n';
     }
     state.setProperty("seqcells", var(oss.str()), nullptr);
+#if REEVR_EMBEDS_FILES
+    storeEmbedded(state);
+#endif
 
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     copyXmlToBinary(*xml, destData);
@@ -2086,7 +2169,15 @@ void REEVRAudioProcessor::setStateInformation (const void* data, int sizeInBytes
         resenvAutoRel = (bool)state.getProperty("sendenvAutoRel");
         midiTriggerChn = (int)state.getProperty("midiTriggerChn");
         linkSeqToGrid = state.hasProperty("linkSeqToGrid") ? (bool)state.getProperty("linkSeqToGrid") : true;
-        if (state.hasProperty("irfile")) irFile = state.getProperty("irfile");
+        if (state.hasProperty("irfile")) {
+            std::shared_ptr<Impulse::Embedded> file;
+#if REEVR_EMBEDS_FILES
+            file = restoreEmbedded(state);
+#endif
+            const ScopedLock lock(irFileLock);
+            irFile = state.getProperty("irfile").toString();
+            irEmbedded = file;
+        }
 
         int currpattern = state.hasProperty("currpattern")
             ? (int)state.getProperty("currpattern")
@@ -2153,9 +2244,80 @@ void REEVRAudioProcessor::setStateInformation (const void* data, int sizeInBytes
     }
 
     setUIMode(Normal);
-    updateImpulse();
+    if (init) paramChanged = true; // the audio thread calls updateImpulse
+    else updateImpulse();
     irDirty = true;
 }
+
+#if REEVR_EMBEDS_FILES
+/*
+    What the original keeps in files of its own, for hosts where a plugin has none: the loaded impulse response, and the
+    paint patterns and the editor's size if they were changed. A second child of the state, which other builds ignore.
+*/
+static std::string paintPatternToString(const std::vector<PPoint>& points)
+{
+    std::ostringstream oss;
+    for (const auto& point : points)
+        oss << point.x << " " << point.y << " " << point.tension << " " << point.type << " " << point.clearsTails << " ";
+    return oss.str();
+}
+
+static std::string defaultPaintPattern(int index)
+{
+    if (index >= 8) return "0 1 0 1 0 1 0 0 1 0 ";
+    return paintPatternToString(Presets::getPaintPreset(index));
+}
+
+void REEVRAudioProcessor::storeEmbedded(ValueTree& state)
+{
+    ValueTree files("Embedded");
+    {
+        const ScopedLock lock(irFileLock);
+        if (irEmbedded != nullptr && irEmbedded->path == irFile) {
+            files.setProperty("irdata", irEmbedded->data, nullptr);
+            files.setProperty("irpair", irEmbedded->pair, nullptr);
+        }
+    }
+    for (int i = 0; i < PAINT_PATS; ++i) {
+        auto str = paintPatternToString(paintPatterns[i]->getContent().points);
+        if (str != defaultPaintPattern(i))
+            files.setProperty("paintpat" + String(i), String(str), nullptr);
+    }
+    if (scale != 1.0f) files.setProperty("scale", scale, nullptr);
+    if (plugWidth != PLUG_WIDTH) files.setProperty("width", plugWidth, nullptr);
+    if (plugHeight != PLUG_HEIGHT) files.setProperty("height", plugHeight, nullptr);
+    state.appendChild(files, nullptr);
+}
+
+std::shared_ptr<Impulse::Embedded> REEVRAudioProcessor::restoreEmbedded(const ValueTree& state)
+{
+    auto files = state.getChildWithName("Embedded");
+    if (!files.isValid())
+        return nullptr; // a factory preset or a state from another build: the rest stays as it is
+
+    std::shared_ptr<Impulse::Embedded> file;
+    if (auto* data = files.getProperty("irdata").getBinaryData()) {
+        file = std::make_shared<Impulse::Embedded>();
+        file->path = state.getProperty("irfile").toString();
+        file->data = *data;
+        file->pair = files.getProperty("irpair");
+    }
+
+    for (int i = 0; i < PAINT_PATS; ++i) {
+        auto str = files.getProperty("paintpat" + String(i), String(defaultPaintPattern(i))).toString().toStdString();
+        PatternContent content;
+        PPoint p{};
+        std::istringstream iss(str);
+        while (iss >> p.x >> p.y >> p.tension >> p.type >> p.clearsTails)
+            content.points.push_back(p);
+        paintPatterns[i]->setContent(content);
+    }
+    scale = files.getProperty("scale", 1.0f);
+    plugWidth = files.getProperty("width", PLUG_WIDTH);
+    plugHeight = files.getProperty("height", PLUG_HEIGHT);
+    return file;
+}
+#endif
 
 void REEVRAudioProcessor::importPatterns()
 {

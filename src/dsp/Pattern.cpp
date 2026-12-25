@@ -200,7 +200,7 @@ void Pattern::rotateUnsafe(double x) {
 void Pattern::clear()
 {
     std::lock_guard<std::mutex> lock(pointsmtx);
-    clearY = 1.0 - getavgY();
+    clearY = 1.0 - averageY();
     clearTransform();
     points.clear();
     incrementVersion();
@@ -213,11 +213,13 @@ void Pattern::clearUnsafe()
     incrementVersion();
 }
 
-void Pattern::buildSegments()
+void Pattern::buildSegments(const std::vector<PPoint>* newPoints)
 {
     std::vector<PPoint> pts;
     {
         std::lock_guard<std::mutex> lock(pointsmtx);
+        if (newPoints != nullptr)
+            points = *newPoints;
         pts = points;
     }
     // add ghost points outside the 0..1 boundary
@@ -355,14 +357,57 @@ void Pattern::clearTransform()
 
 double Pattern::getavgY()
 {
+    std::lock_guard<std::mutex> lock(pointsmtx);
+    return averageY();
+}
+
+bool Pattern::tryGetavgY(double& avg)
+{
+    std::unique_lock<std::mutex> lock(pointsmtx, std::try_to_lock);
+    if (lock.owns_lock())
+        avg = averageY();
+    return lock.owns_lock();
+}
+
+double Pattern::averageY() const
+{
     double avg = 0.0;
-    auto pts = points;
-    if (!pts.size()) return 1.0 - clearY;
-    for (auto& p : pts) {
+    if (!points.size()) return 1.0 - clearY;
+    for (auto& p : points) {
         avg += 1.0 - p.y;
     }
-    avg /= pts.size();
+    avg /= points.size();
     return avg;
+}
+
+bool PatternContent::operator==(const PatternContent& other) const
+{
+    auto same = [](const std::vector<PPoint>& a, const std::vector<PPoint>& b) {
+        return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const PPoint& p, const PPoint& q) {
+            return p.x == q.x && p.y == q.y && p.tension == q.tension && p.type == q.type && p.clearsTails == q.clearsTails;
+        });
+    };
+    return same(points, other.points) && same(rawpoints, other.rawpoints) && clearY == other.clearY;
+}
+
+PatternContent Pattern::getContent()
+{
+    std::lock_guard<std::mutex> lock(pointsmtx);
+    return { points, rawpoints, clearY };
+}
+
+void Pattern::setContent(const PatternContent& content)
+{
+    {
+        std::lock_guard<std::mutex> lock(pointsmtx);
+        points = content.points;
+        rawpoints = content.rawpoints;
+        clearY = content.clearY;
+        for (auto& p : points)
+            p.id = pointsIDCounter++;
+    }
+    incrementVersion();
+    buildSegments();
 }
 
 /*

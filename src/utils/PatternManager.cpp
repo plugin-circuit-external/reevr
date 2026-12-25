@@ -6,6 +6,10 @@
 #include <sstream>
 
 constexpr int PATTERN_COUNT{ 12 };
+#if REEVR_HEADLESS // no windows, so no file dialogs
+void PatternManager::importPatterns(Pattern**, Pattern**, const TensionParameters&) {}
+void PatternManager::exportPatterns(Pattern**, Pattern**) {}
+#else
 void PatternManager::importPatterns(Pattern* patterns[PATTERN_COUNT],Pattern* sendpatterns[PATTERN_COUNT], const TensionParameters& tensionParameters)
 {
 	mFileChooser.reset(new juce::FileChooser(importWindowTitle, juce::File(), patternExtension));
@@ -163,3 +167,4 @@ void PatternManager::exportPatterns(Pattern* patterns[PATTERN_COUNT], Pattern* s
 			}
 		});
 }
+#endif

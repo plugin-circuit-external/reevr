@@ -23,6 +23,7 @@ public:
     void reset();
     void clear();
     bool finishedLoading();
+    bool hasThreads() const { return convolverLL->hasThread(); }
 
     std::vector<float> bufferLL = {};
     std::vector<float> bufferRR = {};

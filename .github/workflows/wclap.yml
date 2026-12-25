@@ -1,0 +1,22 @@
+# Builds the WebCLAP bundle with circuit-forge and checks it. Release: run it by hand on this branch with "release" ticked.
+name: WebCLAP
+
+on:
+  push:
+    branches: [wclap]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release the bundle if it passes
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  wclap:
+    uses: plugin-circuit-external/circuit-forge/.github/workflows/port.yml@main
+    with:
+      name: reevr
+      release: ${{ inputs.release == true }}

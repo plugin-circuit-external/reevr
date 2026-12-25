@@ -74,8 +74,30 @@ void Impulse::prepare(double _srate)
     srate = _srate;
 }
 
-void Impulse::load(String filepath)
+std::shared_ptr<const Impulse::Embedded> Impulse::embed(String filepath) const
 {
+    AudioFormatManager manager;
+    manager.registerBasicFormats();
+    auto file = std::make_shared<Embedded>();
+    file->path = filepath;
+    std::unique_ptr<juce::AudioFormatReader> reader(manager.createReaderFor(File(filepath)));
+    if (reader == nullptr || reader->lengthInSamples == 0 || !File(filepath).loadFileAsData(file->data))
+        return nullptr;
+
+    if (reader->numChannels == 2) {
+        auto match = findTrueStereoPair(filepath, (int)reader->lengthInSamples, reader->sampleRate);
+        if (match.path.isNotEmpty())
+            file->pair = match.swapChannels ? 1 : 2;
+    }
+    return file;
+}
+
+void Impulse::load(String filepath, std::shared_ptr<const Embedded> file)
+{
+    if (file != nullptr && file->path != filepath)
+        file = nullptr;
+    embedded = file;
+
     AudioFormatManager manager;
     manager.registerBasicFormats();
     std::unique_ptr<juce::InputStream> inputStream;
@@ -89,6 +111,11 @@ void Impulse::load(String filepath)
         );
         name = "Default";
         path = "";
+    }
+    else if (file != nullptr) {
+        name = File(filepath).getFileNameWithoutExtension().toStdString();
+        path = filepath.toStdString();
+        inputStream = std::make_unique<juce::MemoryInputStream>(file->data, false);
     }
     else {
         File audioFile(filepath);
@@ -121,10 +148,13 @@ void Impulse::load(String filepath)
 
         // find and load true stereo match file
         if (nchans == 2) {
-            auto match = findTrueStereoPair(filepath, nsamps, irsrate);
+            auto match = file == nullptr ? findTrueStereoPair(filepath, nsamps, irsrate)
+                : file->pair != 0 ? TSMatch{ filepath, file->pair == 1 } : TSMatch{};
             if (match.path.isNotEmpty()) {
                 auto f2 = File(match.path);
-                std::unique_ptr<juce::InputStream> inputStream2 = f2.createInputStream();
+                std::unique_ptr<juce::InputStream> inputStream2;
+                if (file != nullptr) inputStream2 = std::make_unique<juce::MemoryInputStream>(file->data, false);
+                else inputStream2 = f2.createInputStream();
                 std::unique_ptr<juce::AudioFormatReader> reader2(manager.createReaderFor(std::move(inputStream2)));
                 if (reader2 != nullptr) {
                     reader->read(buf2.getArrayOfWritePointers(), buf2.getNumChannels(), 0, buf2.getNumSamples());

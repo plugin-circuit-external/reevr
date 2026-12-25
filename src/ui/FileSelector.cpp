@@ -39,7 +39,8 @@ FileSelector::FileSelector(REEVRAudioProcessor& p, std::function<void()> onClose
 
     if (!timeSliceThread) {
         timeSliceThread.reset(new juce::TimeSliceThread("IRBrowserThread"));
-        timeSliceThread->startThread();
+        if (!timeSliceThread->startThread())
+            startTimerHz(30); // no threads here, so the timer reads the directory
     }
 
     AudioFormatManager formatManager;
@@ -63,6 +64,14 @@ FileSelector::~FileSelector()
         timeSliceThread->stopThread(2000);
         timeSliceThread = nullptr;
     }
+}
+
+void FileSelector::timerCallback()
+{
+    for (int i = 0; i < timeSliceThread->getNumClients(); ++i)
+        if (auto* client = timeSliceThread->getClient(i))
+            if (client->useTimeSlice() < 0)
+                timeSliceThread->removeTimeSliceClient(client);
 }
 
 void FileSelector::readDir() 

@@ -415,8 +415,7 @@ void Sequencer::open()
     backup = currpat->points;
     patternIdx = currpat->index;
     build();
-    currpat->points = pat->points;
-    currpat->buildSegments();
+    currpat->buildSegments(&pat->points);
 }
 
 void Sequencer::close()
@@ -427,8 +426,7 @@ void Sequencer::close()
         return;
 
     patternIdx = -1;
-    currpat->points = backup;
-    currpat->buildSegments();
+    currpat->buildSegments(&backup);
 }
 
 Pattern* Sequencer::getCurrentPattern()

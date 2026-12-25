@@ -45,6 +45,14 @@ struct Segment {
 
 };
 
+// Everything a pattern plays, to hand it over to another instance
+struct PatternContent {
+    std::vector<PPoint> points;
+    std::vector<PPoint> rawpoints;
+    double clearY = 0.5;
+    bool operator==(const PatternContent& other) const; // ids don't count
+};
+
 class Pattern
 {
 public:
@@ -81,7 +89,7 @@ public:
     void rotateUnsafe(double x);
     void clear();
     void clearUnsafe();
-    void buildSegments();
+    void buildSegments(const std::vector<PPoint>* newPoints = nullptr); // newPoints replace the points
     void loadSine();
     void loadTriangle();
     void loadRandom(int grid);
@@ -90,6 +98,9 @@ public:
     void transform(double midy_);
     void clearTransform();
     double getavgY();
+    bool tryGetavgY(double& avg); // for the audio thread: false while the editor changes the points
+    PatternContent getContent();
+    void setContent(const PatternContent& content);
     std::vector<Segment> getSegments();
 
     int getWaveCount(Segment seg);
@@ -112,6 +123,7 @@ public:
 private:
     double clearY = 0.5; // the y value when the pattern is clear
     std::vector<PPoint> rawpoints; 
+    double averageY() const; // the caller holds pointsmtx
     static inline uint64_t versionIDCounter = 1; // static global ID counter
     static inline uint64_t pointsIDCounter = 1; // static global ID counter
     bool dualTension = false;

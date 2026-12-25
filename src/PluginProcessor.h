@@ -204,6 +204,8 @@ public:
 
     // Convolver state
     Impulse* impulse;
+    CriticalSection irFileLock; // irFile and irEmbedded, which the loading thread reads
+    std::shared_ptr<const Impulse::Embedded> irEmbedded; // the data of irFile, if the editor had to hand it over
     std::unique_ptr<StereoConvolver> convolver;
     std::unique_ptr<StereoConvolver> loadConvolver; // convolver used to load IRs and crossfade
     AudioBuffer<float> warmer; // buffer used to warmup convolver before crossfading new IR
@@ -308,7 +310,13 @@ public:
     void parameterChanged (const juce::String& parameterID, float newValue) override;
 
     std::vector<SVF::EQBand> getEqualizer(SVF::EQType type) const;
-    void loadImpulse(String path);
+    void loadImpulse(String path, std::shared_ptr<const Impulse::Embedded> file = nullptr);
+    void loadPendingImpulse(); // main thread: loads what the audio thread asked for, where there are no threads
+    bool hasPendingImpulse() const { return loadPending.load(); }
+    void updateWithoutAudio(bool loadIR); // what processBlock does beside audio, for an editor whose audio runs elsewhere
+    void applyQueuedPattern();
+    void refresh() { paramChanged = true; } // settings that aren't parameters have changed
+    Pattern* getPattern(int index); // 0..11, send patterns 12..23, paint patterns from PAINT_PATS_IDX
     void loadSettings();
     void saveSettings();
     void setScale(float value);
@@ -395,6 +403,11 @@ private:
     Transient transDetectorL;
     Transient transDetectorR;
     bool paramChanged = false; // flag that triggers on any param change
+    std::atomic<bool> loadPending = false; // the audio thread waits for loadPendingImpulse()
+    std::atomic<bool> irParamsChanged = false; // while an impulse was loading
+    void loadImpulseFile(); // reloads or recalculates the impulse
+    void storeEmbedded(ValueTree& state);
+    std::shared_ptr<Impulse::Embedded> restoreEmbedded(const ValueTree& state);
     ApplicationProperties settings;
     std::vector<MidiInMsg> midiIn; // midi buffer used to process midi messages offset
     std::vector<MidiOutMsg> midiOut;

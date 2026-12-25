@@ -7,7 +7,7 @@
 using namespace globals;
 class REEVRAudioProcessor;
 
-class FileSelector : public juce::Component, public juce::FileBrowserListener {
+class FileSelector : public juce::Component, public juce::FileBrowserListener, private juce::Timer {
 public:
     FileSelector(REEVRAudioProcessor& p, std::function<void()> onClose);
     ~FileSelector() override;
@@ -29,6 +29,7 @@ public:
 
 
 private:
+    void timerCallback() override;
     std::function<void()> onClose;
     std::unique_ptr<FileTreeComponent> fileTree;
     std::unique_ptr<TimeSliceThread> timeSliceThread;

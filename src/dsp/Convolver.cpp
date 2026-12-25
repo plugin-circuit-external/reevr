@@ -23,9 +23,9 @@ class ConvolverBackgroundThread : public juce::Thread
 public:
   explicit ConvolverBackgroundThread(Convolver& convolver) :
     juce::Thread("ConvolverBackgroundThread"),
-    _convolver(convolver)
+    _convolver(convolver),
+    started(startThread(Thread::Priority::high)) // Use a priority higher than the priority of normal threads
   {
-    startThread(Thread::Priority::high); // Use a priority higher than the priority of normal threads
   }
   
   
@@ -55,6 +55,8 @@ public:
 private:
   Convolver& _convolver;
 
+public:
+  const bool started;
 };
 
 
@@ -66,7 +68,9 @@ Convolver::Convolver() :
   _backgroundProcessingFinished(1),
   _backgroundProcessingFinishedEvent(true)
 {
-  _thread.reset(new ConvolverBackgroundThread(*this));
+  auto* thread = new ConvolverBackgroundThread(*this);
+  _thread.reset(thread);
+  _hasThread = thread->started;
   _backgroundProcessingFinishedEvent.signal();
 }
 
@@ -81,8 +85,22 @@ bool Convolver::isFinished()
     return (bool)_backgroundProcessingFinished.load();
 }
 
+bool Convolver::runPendingProcessing()
+{
+  if (!_pending)
+    return false;
+  _pending = false;
+  doBackgroundProcessing();
+  return true;
+}
+
 void Convolver::startBackgroundProcessing()
 {
+  if (!_hasThread)
+  {
+    _pending = true;
+    return;
+  }
   _backgroundProcessingFinished.store(0);
   _backgroundProcessingFinishedEvent.reset();
   _thread->notify();
@@ -91,5 +109,10 @@ void Convolver::startBackgroundProcessing()
 
 void Convolver::waitForBackgroundProcessing()
 {
+  if (!_hasThread)
+  {
+    runPendingProcessing();
+    return;
+  }
   _backgroundProcessingFinishedEvent.wait();
 }

@@ -18,6 +18,14 @@ public:
 		bool swapChannels;
 	};
 
+	// A file kept in memory, for hosts where the audio side can't open what the editor picked
+	struct Embedded
+	{
+		String path;
+		MemoryBlock data;
+		int pair = 0; // the file next to it with the other two channels: 0 none, 1 the right ones, 2 the left ones
+	};
+
 	static constexpr int FFT_SIZE = 4096;
 	static constexpr size_t HOP_SIZE = FFT_SIZE / 4;
 
@@ -27,7 +35,9 @@ public:
 	Impulse& operator=(const Impulse&) = delete;
 
 	void prepare(double _srate);
-	void load(String path);
+	void load(String path, std::shared_ptr<const Embedded> file = nullptr);
+	std::shared_ptr<const Embedded> embed(String path) const; // nullptr if it isn't an audio file
+	std::shared_ptr<const Embedded> embedded; // what was loaded, if it wasn't a file
 	void recalcImpulse();
 
 	audiofft::AudioFFT _fft;

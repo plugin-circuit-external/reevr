@@ -31,6 +31,10 @@ public:
   Convolver();
   virtual ~Convolver();
   bool isFinished();
+  bool hasThread() const { return _hasThread; } // false where the system refuses to start one
+  void waitUntilIdle() { waitForBackgroundProcessing(); }
+  void clear() { _pending = false; TwoStageFFTConvolver::clear(); }
+  bool runPendingProcessing(); // without a thread: does the background's work, returns false if there was none
 
 protected:
   virtual void startBackgroundProcessing();
@@ -40,6 +44,8 @@ private:
   friend class ConvolverBackgroundThread;
 
   std::unique_ptr<juce::Thread> _thread;
+  bool _hasThread = false;
+  bool _pending = false; // work for runPendingProcessing()
   std::atomic<uint32> _backgroundProcessingFinished;
   juce::WaitableEvent _backgroundProcessingFinishedEvent;
 };
