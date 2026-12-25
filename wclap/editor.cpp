@@ -43,7 +43,7 @@ struct App
     int patternSerial = 0, queueSerial = 0, sentQueue = 0, impulseNumber = 0, uiMode = 0;
     bool displayReceived = false, sizeLoaded = false;
     int lastWidth = 0, lastHeight = 0;
-    juce::uint32 lastImpulseLoad = 0;
+    juce::uint32 lastImpulseLoad = 0, lastDisplay = 0, queueTime = 0;
     float scale = 1.0f;
     double pixelRatio = 1.0, startTime = -1.0;
 };
@@ -102,6 +102,17 @@ void ignoreRemoteAmounts()
     p.lsend = (double) p.params.getRawParameterValue ("send")->load();
 }
 
+/** Follows the module to another pattern. */
+void showPattern (int number)
+{
+    auto& p = *app->processor;
+    p.queuedPattern = number;
+    p.applyQueuedPattern();
+    p.reverbDirty = p.sendDirty = false; // the module sets the amounts
+    ignoreRemoteAmounts();
+    app->sentQueue = 0;
+}
+
 void receivePatterns (juce::MemoryInputStream& in)
 {
     if (in.readInt() != app->patternSerial)
@@ -136,6 +147,7 @@ void receiveDisplay (const juce::uint8* data, size_t size)
         return;
     std::memcpy (&d, data, sizeof (d));
     app->displayReceived = true;
+    app->lastDisplay = juce::Time::getMillisecondCounter();
 
     p.xenv = d.xenv;
     p.yenv = d.yenv;
@@ -162,12 +174,7 @@ void receiveDisplay (const juce::uint8* data, size_t size)
     if (d.queueSerial == app->queueSerial && d.queuedPattern == 0 && (p.queuedPattern == 0 || p.queuedPattern == app->sentQueue))
     {
         if (d.pattern != p.pattern->index && d.pattern >= 0 && d.pattern < 12)
-        {
-            p.queuedPattern = d.pattern + 1;
-            p.applyQueuedPattern();
-            p.reverbDirty = p.sendDirty = false; // the module has set the amounts
-            ignoreRemoteAmounts();
-        }
+            showPattern (d.pattern + 1);
         p.queuedPattern = app->sentQueue = 0;
     }
 
@@ -282,7 +289,12 @@ void sendEdits()
         out.writeInt (++app->queueSerial);
         out.writeInt (p.queuedPattern);
         send (Frame::queuePattern, out);
+        app->queueTime = juce::Time::getMillisecondCounter();
     }
+    // A host that has stopped the audio may not let the module answer: it changes the pattern when it runs again
+    if (const auto now = juce::Time::getMillisecondCounter();
+        p.queuedPattern != 0 && now - app->queueTime > 300 && now - app->lastDisplay > 300)
+        showPattern (p.queuedPattern);
 
     if (auto settings = getSettings (p); settings != app->settings)
         send (Frame::settings, app->settings = std::move (settings));
@@ -409,6 +421,8 @@ EMSCRIPTEN_KEEPALIVE int wclap_ui_init (double pixelRatio)
     app->bridge = std::make_unique<juce::webclap::ProcessorBridge> (*app->processor, sendToHost);
     app->bridge->onRemoteState = []
     {
+        if (app->processor->queuedPattern != 0)
+            showPattern (app->processor->queuedPattern);
         assumeSynced();
         app->sizeLoaded = true;
     };
